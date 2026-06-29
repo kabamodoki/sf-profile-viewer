@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SF Profile Viewer</title>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f2f5; color: #222; }
+
+    header {
+      background: #0070d2;
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { font-size: 20px; font-weight: 700; }
+    header span { font-size: 13px; opacity: 0.8; }
+
+    .container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+    /* Drop zone */
+    #dropzone {
+      border: 2px dashed #0070d2;
+      border-radius: 10px;
+      background: #fff;
+      padding: 40px;
+      text-align: center;
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s;
+      margin-bottom: 16px;
+    }
+    #dropzone.hover { background: #e8f4ff; border-color: #005fb2; }
+    #dropzone .icon { font-size: 40px; margin-bottom: 10px; }
+    #dropzone p { color: #555; font-size: 14px; }
+    #dropzone p strong { color: #0070d2; }
+    #fileInput { display: none; }
+
+    /* Loaded files */
+    #fileList {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .file-chip {
+      background: #e8f4ff;
+      border: 1px solid #b3d4f5;
+      border-radius: 20px;
+      padding: 4px 12px;
+      font-size: 13px;
+      color: #0070d2;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .file-chip .remove {
+      cursor: pointer;
+      color: #888;
+      font-size: 15px;
+      line-height: 1;
+    }
+    .file-chip .remove:hover { color: #c00; }
+
+    /* Toolbar */
+    .toolbar {
+      background: #fff;
+      border-radius: 8px;
+      padding: 12px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .toolbar label { font-size: 13px; color: #555; }
+    .toolbar select, .toolbar input[type=text] {
+      border: 1px solid #ccc;
+      border-radius: 5px;
+      padding: 6px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    .toolbar select:focus, .toolbar input[type=text]:focus { border-color: #0070d2; }
+    .toolbar input[type=checkbox] { accent-color: #0070d2; }
+    .spacer { flex: 1; }
+    .btn {
+      padding: 7px 16px;
+      border-radius: 5px;
+      border: none;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      transition: opacity 0.15s;
+    }
+    .btn:hover { opacity: 0.85; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-pick  { background: #0070d2; color: #fff; }
+    .btn-csv   { background: #28a745; color: #fff; }
+    .btn-excel { background: #217346; color: #fff; }
+    .btn-clear { background: #dc3545; color: #fff; }
+
+    /* Summary */
+    #summary {
+      font-size: 13px;
+      color: #555;
+      margin-bottom: 8px;
+    }
+
+    /* Table wrapper */
+    #tableWrapper {
+      overflow-x: auto;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    table {
+      border-collapse: collapse;
+      background: #fff;
+      min-width: 100%;
+      font-size: 13px;
+    }
+    th {
+      background: #0070d2;
+      color: #fff;
+      padding: 10px 14px;
+      text-align: left;
+      white-space: nowrap;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    th:first-child { min-width: 160px; }
+    th:nth-child(2) { min-width: 220px; }
+    td {
+      padding: 8px 14px;
+      border-bottom: 1px solid #e8e8e8;
+      white-space: nowrap;
+    }
+    tr:hover td { background: #f5f9ff !important; }
+    .category-header td {
+      background: #f0f4fa !important;
+      font-weight: 700;
+      color: #0070d2;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }
+    .category-header td:first-child { padding-left: 10px; }
+    .category-header td span { margin-right: 6px; }
+
+    .cell-true  { color: #1a7a2e; font-weight: 600; }
+    .cell-false { color: #b00020; }
+    .cell-val   { color: #555; }
+    .cell-missing { color: #bbb; font-style: italic; }
+
+    tr.diff-row td { background: #fffbe6; }
+
+    /* Collapsed category */
+    tr.cat-hidden { display: none; }
+
+    /* Empty state */
+    #emptyState {
+      text-align: center;
+      padding: 60px 20px;
+      color: #888;
+    }
+    #emptyState .big-icon { font-size: 60px; margin-bottom: 12px; }
+
+    /* Error messages */
+    .error-msg {
+      background: #fff0f0;
+      border: 1px solid #f5c6cb;
+      border-radius: 6px;
+      padding: 10px 14px;
+      color: #c00;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>⚡ SF Profile Viewer</h1>
+    <span>Salesforce Profile XML 権限比較ツール</span>
+  </div>
+</header>
+
+<div class="container">
+
+  <div id="dropzone">
+    <div class="icon">📂</div>
+    <p><strong>ドラッグ&ドロップ</strong>でXMLファイルを追加</p>
+    <p style="margin-top:6px">または下のボタンから選択してください</p>
+    <div style="margin-top:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+      <button class="btn btn-pick" onclick="event.stopPropagation();document.getElementById('fileInput').click()">📄 ファイルを選択</button>
+      <button class="btn btn-pick" onclick="event.stopPropagation();document.getElementById('folderInput').click()">📁 フォルダを選択</button>
+    </div>
+  </div>
+  <input type="file" id="fileInput" accept=".xml" multiple />
+  <input type="file" id="folderInput" webkitdirectory />
+
+  <div id="fileList"></div>
+  <div id="errors"></div>
+
+  <div class="toolbar" id="toolbar" style="display:none">
+    <label>カテゴリ:
+      <select id="categoryFilter">
+        <option value="">すべて</option>
+      </select>
+    </label>
+    <label>検索:
+      <input type="text" id="searchBox" placeholder="権限名で絞り込み..." style="width:200px" />
+    </label>
+    <label style="display:flex;align-items:center;gap:5px">
+      <input type="checkbox" id="diffOnly" /> 差分のみ表示
+    </label>
+    <div class="spacer"></div>
+    <button class="btn btn-csv" onclick="exportCSV()">CSV エクスポート</button>
+    <button class="btn btn-excel" id="btnExcel" onclick="exportExcel()">Excel エクスポート</button>
+    <button class="btn btn-clear" onclick="clearAll()">クリア</button>
+  </div>
+
+  <div id="summary"></div>
+  <div id="tableWrapper">
+    <div id="emptyState">
+      <div class="big-icon">📋</div>
+      <p>XMLファイルを読み込むと権限比較テーブルが表示されます</p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ─── State ───────────────────────────────────────────────
+const profiles = {};   // { profileName: { category: [ {key, values...} ] } }
+const CATEGORIES = [
+  { tag: 'userPermissions',      label: 'システム権限',       keyFn: el => getText(el, 'name'),       valueFn: el => getText(el, 'enabled') },
+  { tag: 'objectPermissions',    label: 'オブジェクト権限',   keyFn: el => getText(el, 'object'),      valueFn: el => ({
+      'allowCreate': getText(el,'allowCreate'), 'allowRead': getText(el,'allowRead'),
+      'allowEdit': getText(el,'allowEdit'), 'allowDelete': getText(el,'allowDelete'),
+      'viewAllRecords': getText(el,'viewAllRecords'), 'modifyAllRecords': getText(el,'modifyAllRecords')
+    }) },
+  { tag: 'fieldPermissions',     label: 'フィールド権限',     keyFn: el => getText(el, 'field'),       valueFn: el => ({ 'readable': getText(el,'readable'), 'editable': getText(el,'editable') }) },
+  { tag: 'tabVisibilities',      label: 'タブ表示',           keyFn: el => getText(el, 'tab'),          valueFn: el => getText(el, 'visibility') },
+  { tag: 'classAccesses',        label: 'Apexクラス',         keyFn: el => getText(el, 'apexClass'),   valueFn: el => getText(el, 'enabled') },
+  { tag: 'pageAccesses',         label: 'VFページ',           keyFn: el => getText(el, 'apexPage'),    valueFn: el => getText(el, 'enabled') },
+  { tag: 'recordTypeVisibilities', label: 'レコードタイプ',   keyFn: el => getText(el, 'recordType'),  valueFn: el => ({ 'visible': getText(el,'visible'), 'default': getText(el,'default') }) },
+];
+
+// Category collapse state
+const collapsed = {};
+
+function getText(el, tag) {
+  const ns = 'http://soap.sforce.com/2006/04/metadata';
+  let found = el.getElementsByTagNameNS(ns, tag)[0] || el.getElementsByTagName(tag)[0];
+  return found ? found.textContent.trim() : '';
+}
+
+// ─── File handling ────────────────────────────────────────
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const folderInput = document.getElementById('folderInput');
+
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('hover'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('hover'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('hover');
+  loadFiles(e.dataTransfer.files);
+});
+fileInput.addEventListener('change', e => { loadFiles(e.target.files); fileInput.value = ''; });
+folderInput.addEventListener('change', e => {
+  // webkitdirectory returns all files in the folder — filter to .xml only
+  const xmlFiles = Array.from(e.target.files).filter(f => f.name.toLowerCase().endsWith('.xml'));
+  if (xmlFiles.length === 0) {
+    document.getElementById('errors').innerHTML += `<div class="error-msg">⚠️ 選択したフォルダにXMLファイルが見つかりませんでした</div>`;
+  }
+  loadFiles(xmlFiles);
+  folderInput.value = '';
+});
+
+function loadFiles(files) {
+  Array.from(files).forEach(file => {
+    const name = file.name.replace('.profile-meta.xml', '').replace('.xml', '');
+    const reader = new FileReader();
+    reader.onload = e => parseProfile(name, e.target.result, file.name);
+    reader.readAsText(file);
+  });
+}
+
+function parseProfile(profileName, xmlText, fileName) {
+  const errDiv = document.getElementById('errors');
+  let doc;
+  try {
+    doc = new DOMParser().parseFromString(xmlText, 'text/xml');
+  } catch(err) {
+    errDiv.innerHTML += `<div class="error-msg">❌ ${fileName}: XML解析エラー - ${err.message}</div>`;
+    return;
+  }
+  const parseError = doc.getElementsByTagName('parsererror')[0];
+  if (parseError) {
+    errDiv.innerHTML += `<div class="error-msg">❌ ${fileName}: XML形式が不正です</div>`;
+    return;
+  }
+
+  const root = doc.documentElement;
+  profiles[profileName] = {};
+
+  CATEGORIES.forEach(cat => {
+    const ns = 'http://soap.sforce.com/2006/04/metadata';
+    const els = Array.from(root.getElementsByTagNameNS(ns, cat.tag).length
+      ? root.getElementsByTagNameNS(ns, cat.tag)
+      : root.getElementsByTagName(cat.tag));
+
+    if (!profiles[profileName][cat.tag]) profiles[profileName][cat.tag] = {};
+
+    els.forEach(el => {
+      const key = cat.keyFn(el);
+      const val = cat.valueFn(el);
+      if (key) profiles[profileName][cat.tag][key] = val;
+    });
+  });
+
+  renderFileChips();
+  render();
+}
+
+function renderFileChips() {
+  const list = document.getElementById('fileList');
+  list.innerHTML = '';
+  Object.keys(profiles).forEach(name => {
+    const chip = document.createElement('div');
+    chip.className = 'file-chip';
+    chip.innerHTML = `📄 ${name} <span class="remove" onclick="removeProfile('${name}')">✕</span>`;
+    list.appendChild(chip);
+  });
+}
+
+function removeProfile(name) {
+  delete profiles[name];
+  renderFileChips();
+  render();
+}
+
+function clearAll() {
+  Object.keys(profiles).forEach(k => delete profiles[k]);
+  document.getElementById('fileList').innerHTML = '';
+  document.getElementById('errors').innerHTML = '';
+  render();
+}
+
+// ─── Render ───────────────────────────────────────────────
+function render() {
+  const wrapper = document.getElementById('tableWrapper');
+  const toolbar = document.getElementById('toolbar');
+  const summary = document.getElementById('summary');
+  const profileNames = Object.keys(profiles);
+
+  if (profileNames.length === 0) {
+    toolbar.style.display = 'none';
+    wrapper.innerHTML = `<div id="emptyState"><div class="big-icon">📋</div><p>XMLファイルを読み込むと権限比較テーブルが表示されます</p></div>`;
+    summary.textContent = '';
+    return;
+  }
+
+  toolbar.style.display = 'flex';
+
+  const catFilter = document.getElementById('categoryFilter');
+  const currentCatFilter = catFilter.value;
+  catFilter.innerHTML = '<option value="">すべて</option>';
+  CATEGORIES.forEach(cat => {
+    const hasData = profileNames.some(p => profiles[p][cat.tag] && Object.keys(profiles[p][cat.tag]).length > 0);
+    if (hasData) {
+      const opt = document.createElement('option');
+      opt.value = cat.tag;
+      opt.textContent = cat.label;
+      if (cat.tag === currentCatFilter) opt.selected = true;
+      catFilter.appendChild(opt);
+    }
+  });
+
+  const searchVal = (document.getElementById('searchBox').value || '').toLowerCase();
+  const diffOnly = document.getElementById('diffOnly').checked;
+  const activeCatFilter = catFilter.value;
+
+  const table = document.createElement('table');
+  const thead = document.createElement('thead');
+  const headerRow = document.createElement('tr');
+  ['カテゴリ', '権限名 / 項目'].concat(profileNames).forEach((h, i) => {
+    const th = document.createElement('th');
+    th.textContent = h;
+    headerRow.appendChild(th);
+  });
+  thead.appendChild(headerRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  let totalRows = 0;
+  let diffRows = 0;
+
+  CATEGORIES.forEach(cat => {
+    if (activeCatFilter && activeCatFilter !== cat.tag) return;
+
+    // Collect all keys across all profiles for this category
+    const allKeys = new Set();
+    profileNames.forEach(p => {
+      if (profiles[p][cat.tag]) Object.keys(profiles[p][cat.tag]).forEach(k => allKeys.add(k));
+    });
+    if (allKeys.size === 0) return;
+
+    // Flatten rows (key → sub-key for objects)
+    const flatRows = [];
+    allKeys.forEach(key => {
+      const vals = profileNames.map(p => profiles[p][cat.tag] ? profiles[p][cat.tag][key] : undefined);
+      const firstVal = vals[0];
+      if (firstVal && typeof firstVal === 'object') {
+        const subKeys = new Set();
+        vals.forEach(v => v && Object.keys(v).forEach(sk => subKeys.add(sk)));
+        subKeys.forEach(sk => {
+          const subVals = vals.map(v => v ? (v[sk] || '') : '');
+          flatRows.push({ displayKey: `${key}`, subKey: sk, values: subVals });
+        });
+      } else {
+        flatRows.push({ displayKey: key, subKey: null, values: vals.map(v => v || '') });
+      }
+    });
+
+    // Apply search filter
+    let visibleRows = flatRows.filter(r => {
+      const label = r.subKey ? `${r.displayKey} - ${r.subKey}` : r.displayKey;
+      return !searchVal || label.toLowerCase().includes(searchVal);
+    });
+
+    // Apply diff filter
+    let hasDiff = false;
+    if (diffOnly) {
+      visibleRows = visibleRows.filter(r => {
+        const unique = new Set(r.values.filter(v => v !== ''));
+        return unique.size > 1;
+      });
+    }
+    visibleRows.forEach(r => {
+      const unique = new Set(r.values.filter(v => v !== ''));
+      if (unique.size > 1) hasDiff = true;
+    });
+
+    if (visibleRows.length === 0) return;
+
+    totalRows += visibleRows.length;
+    if (hasDiff) diffRows++;
+
+    const catKey = cat.tag;
+    if (collapsed[catKey] === undefined) collapsed[catKey] = false;
+
+    // Category header row
+    const catRow = document.createElement('tr');
+    catRow.className = 'category-header';
+    catRow.setAttribute('data-cat', catKey);
+    catRow.onclick = () => toggleCategory(catKey);
+    const catTd = document.createElement('td');
+    catTd.colSpan = profileNames.length + 2;
+    catTd.innerHTML = `<span>${collapsed[catKey] ? '▶' : '▼'}</span>${cat.label} <small style="font-weight:400;color:#555">(${visibleRows.length}件)</small>`;
+    catRow.appendChild(catTd);
+    tbody.appendChild(catRow);
+
+    visibleRows.forEach(r => {
+      const vals = r.values;
+      const unique = new Set(vals.filter(v => v !== ''));
+      const isDiff = unique.size > 1;
+
+      const tr = document.createElement('tr');
+      tr.setAttribute('data-cat', catKey);
+      if (collapsed[catKey]) tr.classList.add('cat-hidden');
+      if (isDiff) tr.classList.add('diff-row');
+
+      const tdCat = document.createElement('td');
+      tdCat.textContent = '';
+      tr.appendChild(tdCat);
+
+      const tdKey = document.createElement('td');
+      tdKey.textContent = r.subKey ? `${r.displayKey}  ›  ${r.subKey}` : r.displayKey;
+      tdKey.style.paddingLeft = '20px';
+      tr.appendChild(tdKey);
+
+      vals.forEach(v => {
+        const td = document.createElement('td');
+        td.style.textAlign = 'center';
+        if (v === 'true') {
+          td.textContent = '✅';
+          td.className = 'cell-true';
+        } else if (v === 'false') {
+          td.textContent = '❌';
+          td.className = 'cell-false';
+        } else if (v === '') {
+          td.textContent = '—';
+          td.className = 'cell-missing';
+        } else {
+          td.textContent = v;
+          td.className = 'cell-val';
+        }
+        tr.appendChild(td);
+      });
+
+      tbody.appendChild(tr);
+    });
+  });
+
+  table.appendChild(tbody);
+  wrapper.innerHTML = '';
+  wrapper.appendChild(table);
+
+  summary.textContent = `${profileNames.length} プロファイル読み込み済み | ${totalRows} 件表示`;
+  if (diffOnly) summary.textContent += ` | 差分フィルター中`;
+}
+
+function toggleCategory(catKey) {
+  collapsed[catKey] = !collapsed[catKey];
+  document.querySelectorAll(`[data-cat="${catKey}"]`).forEach(el => {
+    if (el.classList.contains('category-header')) {
+      el.querySelector('span').textContent = collapsed[catKey] ? '▶' : '▼';
+    } else {
+      el.classList.toggle('cat-hidden', collapsed[catKey]);
+    }
+  });
+}
+
+document.getElementById('categoryFilter').addEventListener('change', render);
+document.getElementById('searchBox').addEventListener('input', render);
+document.getElementById('diffOnly').addEventListener('change', render);
+
+// ─── Export helpers ───────────────────────────────────────
+function buildFlatData() {
+  const profileNames = Object.keys(profiles);
+  const rows = [['カテゴリ', '権限名', ...profileNames]];
+
+  CATEGORIES.forEach(cat => {
+    const allKeys = new Set();
+    profileNames.forEach(p => {
+      if (profiles[p][cat.tag]) Object.keys(profiles[p][cat.tag]).forEach(k => allKeys.add(k));
+    });
+    allKeys.forEach(key => {
+      const vals = profileNames.map(p => profiles[p][cat.tag] ? profiles[p][cat.tag][key] : undefined);
+      const firstVal = vals[0];
+      if (firstVal && typeof firstVal === 'object') {
+        const subKeys = new Set();
+        vals.forEach(v => v && Object.keys(v).forEach(sk => subKeys.add(sk)));
+        subKeys.forEach(sk => {
+          rows.push([cat.label, `${key} › ${sk}`, ...vals.map(v => v ? (v[sk] || '') : '')]);
+        });
+      } else {
+        rows.push([cat.label, key, ...vals.map(v => v || '')]);
+      }
+    });
+  });
+  return rows;
+}
+
+function exportCSV() {
+  const rows = buildFlatData();
+  const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+  const ts = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  downloadBlob(blob, `sf-profiles-${ts}.csv`);
+}
+
+function exportExcel() {
+  if (typeof XLSX === 'undefined') {
+    alert('SheetJS の読み込みに失敗しました。インターネット接続を確認してください。\nCSVエクスポートをお試しください。');
+    return;
+  }
+  const profileNames = Object.keys(profiles);
+  const wb = XLSX.utils.book_new();
+
+  CATEGORIES.forEach(cat => {
+    const allKeys = new Set();
+    profileNames.forEach(p => {
+      if (profiles[p][cat.tag]) Object.keys(profiles[p][cat.tag]).forEach(k => allKeys.add(k));
+    });
+    if (allKeys.size === 0) return;
+
+    const sheetRows = [['権限名', ...profileNames]];
+    allKeys.forEach(key => {
+      const vals = profileNames.map(p => profiles[p][cat.tag] ? profiles[p][cat.tag][key] : undefined);
+      const firstVal = vals[0];
+      if (firstVal && typeof firstVal === 'object') {
+        const subKeys = new Set();
+        vals.forEach(v => v && Object.keys(v).forEach(sk => subKeys.add(sk)));
+        subKeys.forEach(sk => {
+          sheetRows.push([`${key} › ${sk}`, ...vals.map(v => v ? (v[sk] || '') : '')]);
+        });
+      } else {
+        sheetRows.push([key, ...vals.map(v => v || '')]);
+      }
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(sheetRows);
+    // Column widths
+    ws['!cols'] = [{ wch: 40 }, ...profileNames.map(() => ({ wch: 18 }))];
+    XLSX.utils.book_append_sheet(wb, ws, cat.label.slice(0, 31));
+  });
+
+  const ts = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  XLSX.writeFile(wb, `sf-profiles-${ts}.xlsx`);
+}
+
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// Check SheetJS availability
+window.addEventListener('load', () => {
+  if (typeof XLSX === 'undefined') {
+    const btn = document.getElementById('btnExcel');
+    btn.disabled = true;
+    btn.title = 'SheetJS の読み込みに失敗しました（インターネット接続が必要）';
+  }
+});
+</script>
+</body>
+</html>
