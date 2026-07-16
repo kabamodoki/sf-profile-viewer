@@ -65,6 +65,36 @@
     }
     .file-chip .remove:hover { color: #c00; }
 
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 0;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      padding: 8px 18px;
+      border: none;
+      border-radius: 8px 8px 0 0;
+      background: #dce6f5;
+      color: #444;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+    .tab-btn:hover { background: #c5d7ef; }
+    .tab-btn.active { background: #0070d2; color: #fff; }
+    .tab-btn .tab-close {
+      margin-left: 6px;
+      opacity: 0.6;
+      font-size: 12px;
+    }
+    .tab-btn .tab-close:hover { opacity: 1; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
     /* Toolbar */
     .toolbar {
       background: #fff;
@@ -163,14 +193,6 @@
     /* Collapsed category */
     tr.cat-hidden { display: none; }
 
-    /* Empty state */
-    #emptyState {
-      text-align: center;
-      padding: 60px 20px;
-      color: #888;
-    }
-    #emptyState .big-icon { font-size: 60px; margin-bottom: 12px; }
-
     /* Error messages */
     .error-msg {
       background: #fff0f0;
@@ -209,7 +231,13 @@
   <div id="fileList"></div>
   <div id="errors"></div>
 
-  <div class="toolbar" id="toolbar" style="display:none">
+  <!-- Tab bar (hidden until files loaded) -->
+  <div id="tabBar" style="display:none">
+    <div class="tabs" id="tabs"></div>
+  </div>
+
+  <!-- Toolbar (shared) -->
+  <div class="toolbar" id="toolbar" style="display:none;border-radius:0 8px 8px 8px">
     <label>カテゴリ:
       <select id="categoryFilter">
         <option value="">すべて</option>
@@ -218,7 +246,7 @@
     <label>検索:
       <input type="text" id="searchBox" placeholder="権限名で絞り込み..." style="width:200px" />
     </label>
-    <label style="display:flex;align-items:center;gap:5px">
+    <label id="diffOnlyWrap" style="display:flex;align-items:center;gap:5px">
       <input type="checkbox" id="diffOnly" /> 差分のみ表示
     </label>
     <div class="spacer"></div>
@@ -228,9 +256,11 @@
   </div>
 
   <div id="summary"></div>
-  <div id="tableWrapper">
-    <div id="emptyState">
-      <div class="big-icon">📋</div>
+
+  <!-- Tab panels -->
+  <div id="tabPanels">
+    <div id="emptyState" style="text-align:center;padding:60px 20px;color:#888">
+      <div style="font-size:60px;margin-bottom:12px">📋</div>
       <p>XMLファイルを読み込むと権限比較テーブルが表示されます</p>
     </div>
   </div>
@@ -356,22 +386,51 @@ function clearAll() {
   render();
 }
 
+// ─── Tab state ────────────────────────────────────────────
+let activeTab = '__compare__';
+
+function switchTab(tabId) {
+  activeTab = tabId;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.dataset.tab === tabId));
+  // 差分フィルターは比較タブのみ有効
+  document.getElementById('diffOnlyWrap').style.display = tabId === '__compare__' ? 'flex' : 'none';
+  updateSummary();
+}
+
+function updateSummary() {
+  const profileNames = Object.keys(profiles);
+  const summary = document.getElementById('summary');
+  if (activeTab === '__compare__') {
+    summary.textContent = `${profileNames.length} プロファイル読み込み済み`;
+  } else {
+    summary.textContent = `表示中: ${activeTab}`;
+  }
+}
+
 // ─── Render ───────────────────────────────────────────────
 function render() {
-  const wrapper = document.getElementById('tableWrapper');
-  const toolbar = document.getElementById('toolbar');
-  const summary = document.getElementById('summary');
   const profileNames = Object.keys(profiles);
+  const toolbar = document.getElementById('toolbar');
+  const tabBar = document.getElementById('tabBar');
+  const tabsEl = document.getElementById('tabs');
+  const panelsEl = document.getElementById('tabPanels');
 
   if (profileNames.length === 0) {
     toolbar.style.display = 'none';
-    wrapper.innerHTML = `<div id="emptyState"><div class="big-icon">📋</div><p>XMLファイルを読み込むと権限比較テーブルが表示されます</p></div>`;
-    summary.textContent = '';
+    tabBar.style.display = 'none';
+    panelsEl.innerHTML = `<div id="emptyState" style="text-align:center;padding:60px 20px;color:#888"><div style="font-size:60px;margin-bottom:12px">📋</div><p>XMLファイルを読み込むと権限比較テーブルが表示されます</p></div>`;
+    document.getElementById('summary').textContent = '';
     return;
   }
 
   toolbar.style.display = 'flex';
+  tabBar.style.display = 'block';
 
+  // アクティブタブが削除されたプロファイルを指していたらリセット
+  if (activeTab !== '__compare__' && !profiles[activeTab]) activeTab = '__compare__';
+
+  // カテゴリフィルター更新
   const catFilter = document.getElementById('categoryFilter');
   const currentCatFilter = catFilter.value;
   catFilter.innerHTML = '<option value="">すべて</option>';
@@ -379,21 +438,63 @@ function render() {
     const hasData = profileNames.some(p => profiles[p][cat.tag] && Object.keys(profiles[p][cat.tag]).length > 0);
     if (hasData) {
       const opt = document.createElement('option');
-      opt.value = cat.tag;
-      opt.textContent = cat.label;
+      opt.value = cat.tag; opt.textContent = cat.label;
       if (cat.tag === currentCatFilter) opt.selected = true;
       catFilter.appendChild(opt);
     }
   });
 
+  // タブボタン生成
+  tabsEl.innerHTML = '';
+  const compareBtn = document.createElement('button');
+  compareBtn.className = 'tab-btn' + (activeTab === '__compare__' ? ' active' : '');
+  compareBtn.dataset.tab = '__compare__';
+  compareBtn.textContent = '🔀 比較';
+  compareBtn.onclick = () => switchTab('__compare__');
+  tabsEl.appendChild(compareBtn);
+
+  profileNames.forEach(name => {
+    const btn = document.createElement('button');
+    btn.className = 'tab-btn' + (activeTab === name ? ' active' : '');
+    btn.dataset.tab = name;
+    btn.innerHTML = `📄 ${name}`;
+    btn.onclick = () => switchTab(name);
+    tabsEl.appendChild(btn);
+  });
+
+  // パネル生成
+  panelsEl.innerHTML = '';
+
+  // 比較パネル
+  const comparePanel = document.createElement('div');
+  comparePanel.className = 'tab-panel' + (activeTab === '__compare__' ? ' active' : '');
+  comparePanel.dataset.tab = '__compare__';
+  comparePanel.style.overflowX = 'auto';
+  comparePanel.appendChild(buildCompareTable(profileNames));
+  panelsEl.appendChild(comparePanel);
+
+  // 個別プロファイルパネル
+  profileNames.forEach(name => {
+    const panel = document.createElement('div');
+    panel.className = 'tab-panel' + (activeTab === name ? ' active' : '');
+    panel.dataset.tab = name;
+    panel.style.overflowX = 'auto';
+    panel.appendChild(buildSingleTable(name));
+    panelsEl.appendChild(panel);
+  });
+
+  updateSummary();
+}
+
+function buildCompareTable(profileNames) {
   const searchVal = (document.getElementById('searchBox').value || '').toLowerCase();
   const diffOnly = document.getElementById('diffOnly').checked;
-  const activeCatFilter = catFilter.value;
+  const activeCatFilter = document.getElementById('categoryFilter').value;
 
   const table = document.createElement('table');
   const thead = document.createElement('thead');
   const headerRow = document.createElement('tr');
-  ['カテゴリ', '権限名 / 項目'].concat(profileNames).forEach((h, i) => {
+  ['カテゴリ', '権限名 / 項目', ...profileNames].forEach(h => {
     const th = document.createElement('th');
     th.textContent = h;
     headerRow.appendChild(th);
@@ -402,64 +503,20 @@ function render() {
   table.appendChild(thead);
 
   const tbody = document.createElement('tbody');
-  let totalRows = 0;
-  let diffRows = 0;
 
   CATEGORIES.forEach(cat => {
     if (activeCatFilter && activeCatFilter !== cat.tag) return;
-
-    // Collect all keys across all profiles for this category
-    const allKeys = new Set();
-    profileNames.forEach(p => {
-      if (profiles[p][cat.tag]) Object.keys(profiles[p][cat.tag]).forEach(k => allKeys.add(k));
-    });
-    if (allKeys.size === 0) return;
-
-    // Flatten rows (key → sub-key for objects)
-    const flatRows = [];
-    allKeys.forEach(key => {
-      const vals = profileNames.map(p => profiles[p][cat.tag] ? profiles[p][cat.tag][key] : undefined);
-      const firstVal = vals.find(v => v !== undefined);
-      if (firstVal && typeof firstVal === 'object') {
-        const subKeys = new Set();
-        vals.forEach(v => v && Object.keys(v).forEach(sk => subKeys.add(sk)));
-        subKeys.forEach(sk => {
-          const subVals = vals.map(v => v ? (v[sk] || '') : '');
-          flatRows.push({ displayKey: `${key}`, subKey: sk, values: subVals });
-        });
-      } else {
-        flatRows.push({ displayKey: key, subKey: null, values: vals.map(v => v || '') });
-      }
-    });
-
-    // Apply search filter
+    const flatRows = buildFlatRows(cat, profileNames);
     let visibleRows = flatRows.filter(r => {
-      const label = r.subKey ? `${r.displayKey} - ${r.subKey}` : r.displayKey;
+      const label = r.subKey ? `${r.displayKey} ${r.subKey}` : r.displayKey;
       return !searchVal || label.toLowerCase().includes(searchVal);
     });
-
-    // Apply diff filter
-    let hasDiff = false;
-    if (diffOnly) {
-      visibleRows = visibleRows.filter(r => {
-        const unique = new Set(r.values.filter(v => v !== ''));
-        return unique.size > 1;
-      });
-    }
-    visibleRows.forEach(r => {
-      const unique = new Set(r.values.filter(v => v !== ''));
-      if (unique.size > 1) hasDiff = true;
-    });
-
+    if (diffOnly) visibleRows = visibleRows.filter(r => new Set(r.values.filter(v => v !== '')).size > 1);
     if (visibleRows.length === 0) return;
-
-    totalRows += visibleRows.length;
-    if (hasDiff) diffRows++;
 
     const catKey = cat.tag;
     if (collapsed[catKey] === undefined) collapsed[catKey] = false;
 
-    // Category header row
     const catRow = document.createElement('tr');
     catRow.className = 'category-header';
     catRow.setAttribute('data-cat', catKey);
@@ -471,53 +528,113 @@ function render() {
     tbody.appendChild(catRow);
 
     visibleRows.forEach(r => {
-      const vals = r.values;
-      const unique = new Set(vals.filter(v => v !== ''));
-      const isDiff = unique.size > 1;
-
+      const isDiff = new Set(r.values.filter(v => v !== '')).size > 1;
       const tr = document.createElement('tr');
       tr.setAttribute('data-cat', catKey);
       if (collapsed[catKey]) tr.classList.add('cat-hidden');
       if (isDiff) tr.classList.add('diff-row');
 
-      const tdCat = document.createElement('td');
-      tdCat.textContent = '';
-      tr.appendChild(tdCat);
-
+      const tdCat = document.createElement('td'); tr.appendChild(tdCat);
       const tdKey = document.createElement('td');
       tdKey.textContent = r.subKey ? `${r.displayKey}  ›  ${r.subKey}` : r.displayKey;
       tdKey.style.paddingLeft = '20px';
       tr.appendChild(tdKey);
 
-      vals.forEach(v => {
-        const td = document.createElement('td');
-        td.style.textAlign = 'center';
-        if (v === 'true') {
-          td.textContent = '✅';
-          td.className = 'cell-true';
-        } else if (v === 'false') {
-          td.textContent = '❌';
-          td.className = 'cell-false';
-        } else if (v === '') {
-          td.textContent = '—';
-          td.className = 'cell-missing';
-        } else {
-          td.textContent = v;
-          td.className = 'cell-val';
-        }
-        tr.appendChild(td);
-      });
-
+      r.values.forEach(v => { tr.appendChild(makeValueCell(v)); });
       tbody.appendChild(tr);
     });
   });
 
   table.appendChild(tbody);
-  wrapper.innerHTML = '';
-  wrapper.appendChild(table);
+  return table;
+}
 
-  summary.textContent = `${profileNames.length} プロファイル読み込み済み | ${totalRows} 件表示`;
-  if (diffOnly) summary.textContent += ` | 差分フィルター中`;
+function buildSingleTable(profileName) {
+  const searchVal = (document.getElementById('searchBox').value || '').toLowerCase();
+  const activeCatFilter = document.getElementById('categoryFilter').value;
+
+  const table = document.createElement('table');
+  const thead = document.createElement('thead');
+  const headerRow = document.createElement('tr');
+  ['カテゴリ', '権限名 / 項目', '値'].forEach(h => {
+    const th = document.createElement('th'); th.textContent = h; headerRow.appendChild(th);
+  });
+  thead.appendChild(headerRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+
+  CATEGORIES.forEach(cat => {
+    if (activeCatFilter && activeCatFilter !== cat.tag) return;
+    const flatRows = buildFlatRows(cat, [profileName]);
+    let visibleRows = flatRows.filter(r => {
+      const label = r.subKey ? `${r.displayKey} ${r.subKey}` : r.displayKey;
+      return !searchVal || label.toLowerCase().includes(searchVal);
+    });
+    if (visibleRows.length === 0) return;
+
+    const catKey = cat.tag + '__' + profileName;
+    if (collapsed[catKey] === undefined) collapsed[catKey] = false;
+
+    const catRow = document.createElement('tr');
+    catRow.className = 'category-header';
+    catRow.setAttribute('data-cat', catKey);
+    catRow.onclick = () => toggleCategory(catKey);
+    const catTd = document.createElement('td');
+    catTd.colSpan = 3;
+    catTd.innerHTML = `<span>${collapsed[catKey] ? '▶' : '▼'}</span>${cat.label} <small style="font-weight:400;color:#555">(${visibleRows.length}件)</small>`;
+    catRow.appendChild(catTd);
+    tbody.appendChild(catRow);
+
+    visibleRows.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.setAttribute('data-cat', catKey);
+      if (collapsed[catKey]) tr.classList.add('cat-hidden');
+
+      const tdCat = document.createElement('td'); tr.appendChild(tdCat);
+      const tdKey = document.createElement('td');
+      tdKey.textContent = r.subKey ? `${r.displayKey}  ›  ${r.subKey}` : r.displayKey;
+      tdKey.style.paddingLeft = '20px';
+      tr.appendChild(tdKey);
+      tr.appendChild(makeValueCell(r.values[0]));
+      tbody.appendChild(tr);
+    });
+  });
+
+  table.appendChild(tbody);
+  return table;
+}
+
+function buildFlatRows(cat, profileNames) {
+  const allKeys = new Set();
+  profileNames.forEach(p => {
+    if (profiles[p][cat.tag]) Object.keys(profiles[p][cat.tag]).forEach(k => allKeys.add(k));
+  });
+  const flatRows = [];
+  allKeys.forEach(key => {
+    const vals = profileNames.map(p => profiles[p][cat.tag] ? profiles[p][cat.tag][key] : undefined);
+    const firstVal = vals.find(v => v !== undefined);
+    if (firstVal && typeof firstVal === 'object') {
+      const subKeys = new Set();
+      vals.forEach(v => v && Object.keys(v).forEach(sk => subKeys.add(sk)));
+      subKeys.forEach(sk => {
+        flatRows.push({ displayKey: key, subKey: sk, values: vals.map(v => v ? (v[sk] || '') : '') });
+      });
+    } else {
+      flatRows.push({ displayKey: key, subKey: null, values: vals.map(v => v || '') });
+    }
+  });
+  return flatRows;
+}
+
+function makeValueCell(v) {
+  const td = document.createElement('td');
+  td.style.textAlign = 'center';
+  if (v === 'true')      { td.textContent = '✅'; td.className = 'cell-true'; }
+  else if (v === 'false') { td.textContent = '❌'; td.className = 'cell-false'; }
+  else if (!v || v === '') { td.textContent = '—'; td.className = 'cell-missing'; }
+  else                    { td.textContent = v;   td.className = 'cell-val'; }
+  return td;
 }
 
 function toggleCategory(catKey) {
